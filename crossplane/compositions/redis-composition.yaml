@@ -1,0 +1,184 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: redis-cache
+  labels:
+    provider: redis
+    type: cache
+spec:
+  compositeTypeRef:
+    apiVersion: cache.krupnik.dev/v1alpha1
+    kind: XRedisCache
+
+  resources:
+    - name: redis-deployment
+      base:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          namespace: dbs
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app: redis
+          template:
+            metadata:
+              labels:
+                app: redis
+            spec:
+              containers:
+                - name: redis
+                  image: redis:7-alpine
+                  ports:
+                    - containerPort: 6379
+                  resources:
+                    requests:
+                      memory: "256Mi"
+                      cpu: "250m"
+                    limits:
+                      memory: "512Mi"
+                      cpu: "500m"
+                  volumeMounts:
+                    - name: data
+                      mountPath: /data
+              volumes:
+                - name: data
+                  emptyDir: {}
+
+      patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.size
+          toFieldPath: spec.template.spec.containers[0].resources.requests.memory
+          transforms:
+            - type: map
+              map:
+                small: "256Mi"
+                medium: "512Mi"
+                large: "1Gi"
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.size
+          toFieldPath: spec.template.spec.containers[0].resources.limits.memory
+          transforms:
+            - type: map
+              map:
+                small: "512Mi"
+                medium: "1Gi"
+                large: "2Gi"
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.persistence
+          toFieldPath: spec.template.spec.volumes[0]
+          transforms:
+            - type: convert
+              convert:
+                toType: object
+          policy:
+            fromFieldPath: Required
+
+    - name: redis-service
+      base:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          namespace: dbs
+        spec:
+          type: ClusterIP
+          ports:
+            - port: 6379
+              targetPort: 6379
+          selector:
+            app: redis
+
+      patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: spec.selector.instance
+
+    - name: connection-secret
+      base:
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          namespace: apps
+        type: Opaque
+        stringData:
+          host: ""
+          port: "6379"
+          url: ""
+
+      patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+          transforms:
+            - type: string
+              string:
+                fmt: "%s-connection"
+
+        - type: CombineFromComposite
+          combine:
+            variables:
+              - fromFieldPath: metadata.name
+            strategy: string
+            string:
+              fmt: "%s.dbs.svc.cluster.local"
+          toFieldPath: stringData.host
+
+        - type: CombineFromComposite
+          combine:
+            variables:
+              - fromFieldPath: metadata.name
+            strategy: string
+            string:
+              fmt: "redis://%s.dbs.svc.cluster.local:6379"
+          toFieldPath: stringData.url
+
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: CompositeResourceDefinition
+metadata:
+  name: xrediscaches.cache.krupnik.dev
+spec:
+  group: cache.krupnik.dev
+  names:
+    kind: XRedisCache
+    plural: xrediscaches
+  claimNames:
+    kind: RedisCache
+    plural: rediscaches
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                size:
+                  type: string
+                  enum: ["small", "medium", "large"]
+                  default: "medium"
+                persistence:
+                  type: boolean
+                  default: false
+                  description: "Enable persistent storage"
+            status:
+              type: object
+              properties:
+                connectionSecret:
+                  type: string
+                ready:
+                  type: boolean

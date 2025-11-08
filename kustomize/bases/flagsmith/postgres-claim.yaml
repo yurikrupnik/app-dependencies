@@ -1,0 +1,9 @@
+apiVersion: database.krupnik.dev/v1alpha1
+kind: PostgreSQLDatabase
+metadata:
+  name: flagsmith-db
+spec:
+  size: small
+  storageSize: 5Gi
+  databaseName: flagsmith
+  backup: true

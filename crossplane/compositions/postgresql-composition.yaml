@@ -1,0 +1,162 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: postgresql-database
+  labels:
+    provider: cnpg
+    type: database
+spec:
+  compositeTypeRef:
+    apiVersion: database.krupnik.dev/v1alpha1
+    kind: XPostgreSQLDatabase
+
+  resources:
+    - name: database
+      base:
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          namespace: dbs
+        spec:
+          instances: 3
+          storage:
+            size: 10Gi
+            storageClass: standard
+
+          bootstrap:
+            initdb:
+              database: app
+              owner: app
+
+          monitoring:
+            enabled: true
+            prometheusRule:
+              enabled: true
+
+          backup:
+            barmanObjectStore:
+              destinationPath: s3://backups/postgres/
+              s3Credentials:
+                accessKeyId:
+                  name: backup-creds
+                  key: ACCESS_KEY_ID
+                secretAccessKey:
+                  name: backup-creds
+                  key: SECRET_ACCESS_KEY
+            retentionPolicy: "30d"
+
+          postgresql:
+            parameters:
+              shared_buffers: "256MB"
+              max_connections: "200"
+              work_mem: "4MB"
+
+      patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.size
+          toFieldPath: spec.instances
+          transforms:
+            - type: map
+              map:
+                small: 1
+                medium: 3
+                large: 5
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.storageSize
+          toFieldPath: spec.storage.size
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.databaseName
+          toFieldPath: spec.bootstrap.initdb.database
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+
+    - name: connection-secret
+      base:
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          namespace: apps
+        type: Opaque
+        stringData:
+          username: app
+          database: app
+          host: ""
+          port: "5432"
+
+      patches:
+        - type: FromCompositeFieldPath
+          fromFieldPath: metadata.name
+          toFieldPath: metadata.name
+          transforms:
+            - type: string
+              string:
+                fmt: "%s-connection"
+
+        - type: FromCompositeFieldPath
+          fromFieldPath: spec.databaseName
+          toFieldPath: stringData.database
+
+        - type: CombineFromComposite
+          combine:
+            variables:
+              - fromFieldPath: metadata.name
+            strategy: string
+            string:
+              fmt: "%s-rw.dbs.svc.cluster.local"
+          toFieldPath: stringData.host
+
+  writeConnectionSecretsToNamespace: crossplane-system
+
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: CompositeResourceDefinition
+metadata:
+  name: xpostgresqldatabases.database.krupnik.dev
+spec:
+  group: database.krupnik.dev
+  names:
+    kind: XPostgreSQLDatabase
+    plural: xpostgresqldatabases
+  claimNames:
+    kind: PostgreSQLDatabase
+    plural: postgresqldatabases
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                size:
+                  type: string
+                  enum: ["small", "medium", "large"]
+                  default: "medium"
+                  description: "Size of the database cluster (affects instance count)"
+                storageSize:
+                  type: string
+                  default: "10Gi"
+                  description: "Storage size for the database"
+                databaseName:
+                  type: string
+                  description: "Name of the database to create"
+                backup:
+                  type: boolean
+                  default: true
+                  description: "Enable automated backups"
+              required:
+                - databaseName
+            status:
+              type: object
+              properties:
+                connectionSecret:
+                  type: string
+                ready:
+                  type: boolean

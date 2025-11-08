@@ -1,0 +1,156 @@
+# Example Tiltfile using app-dependencies extensions
+
+# Load extensions
+load('../extensions/database.star', 'database')
+load('../extensions/feature-flags.star', 'feature_flags', 'openfeature_provider')
+load('../extensions/observability.star', 'observability', 'grafana')
+load('../extensions/chaos.star', 'chaos_mesh', 'pod_failure_experiment', 'network_latency_experiment')
+
+# Allow Kind cluster
+allow_k8s_contexts('kind')
+
+# Create namespaces
+k8s_yaml(blob('''
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dbs
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+'''))
+
+# ============================================================================
+# Databases
+# ============================================================================
+
+# PostgreSQL database for main app
+database('my-app-db', db_type='postgresql', size='medium', persistence=True)
+
+# Redis cache
+database('my-app-cache', db_type='redis', size='small', persistence=False)
+
+# ============================================================================
+# Feature Flags
+# ============================================================================
+
+# Deploy Flagsmith
+feature_flags(enabled=True, environment='local')
+
+# Configure OpenFeature
+openfeature_provider(provider='flagsmith', sdk_key='local-dev-key')
+
+# ============================================================================
+# Observability
+# ============================================================================
+
+# Metrics, logs, and traces
+observability(metrics=True, logs=True, traces=True)
+
+# Grafana dashboards
+grafana()
+
+# ============================================================================
+# Chaos Engineering (disabled by default)
+# ============================================================================
+
+# Uncomment to enable chaos testing
+# chaos_mesh(enabled=True)
+
+# Example experiments (only active if chaos_mesh is enabled)
+# pod_failure_experiment(
+#     name='my-app-pod-failure',
+#     namespace='apps',
+#     label_selector='app: my-app\n      chaos-testing: enabled',
+#     duration='30s'
+# )
+
+# ============================================================================
+# Application
+# ============================================================================
+
+# Your app deployment
+docker_build(
+    'my-app',
+    context='../../apps/my-app',
+    dockerfile='../../apps/my-app/Dockerfile',
+)
+
+k8s_yaml('../../apps/my-app/k8s/deployment.yaml')
+
+k8s_resource(
+    'my-app',
+    labels=['apps'],
+    port_forwards=['8080:8080'],
+    resource_deps=['my-app-db', 'my-app-cache', 'flagsmith'],
+)
+
+# ============================================================================
+# UI Buttons
+# ============================================================================
+
+# Restart app
+local_resource(
+    'restart-app',
+    cmd='kubectl rollout restart deployment/my-app -n apps',
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    labels=['utils'],
+)
+
+# Run tests
+local_resource(
+    'run-tests',
+    cmd='cargo test --all',
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    labels=['utils'],
+)
+
+# View logs
+local_resource(
+    'view-logs',
+    cmd='kubectl logs -n apps -l app=my-app --tail=100 -f',
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    labels=['utils'],
+)
+
+# ============================================================================
+# Summary
+# ============================================================================
+
+print('''
+╔════════════════════════════════════════════════════════════════╗
+║              My App - Local Development Environment            ║
+╚════════════════════════════════════════════════════════════════╝
+
+📦 Databases:
+   • PostgreSQL: localhost:5432
+   • Redis: localhost:6379
+
+🚩 Feature Flags:
+   • Flagsmith: http://localhost:8000
+
+📊 Observability:
+   • Prometheus: http://localhost:9090
+   • Grafana: http://localhost:3000
+
+🚀 Application:
+   • My App: http://localhost:8080
+
+⚡ Chaos Engineering:
+   • Chaos Mesh: Disabled (uncomment in Tiltfile to enable)
+
+💡 Tips:
+   • Press 'r' to restart resources
+   • Press 'space' to trigger manual resources
+   • View logs in the Tilt UI
+''')

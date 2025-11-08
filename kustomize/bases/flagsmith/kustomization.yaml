@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: apps
+
+resources:
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - postgres-claim.yaml
+
+configMapGenerator:
+  - name: flagsmith-config
+    literals:
+      - DATABASE_URL=postgresql://flagsmith@shared-postgres-rw.dbs.svc.cluster.local/flagsmith
+      - DJANGO_ALLOWED_HOSTS=*
+      - ENABLE_ADMIN_ACCESS_USER_PASS=true
+
+secretGenerator:
+  - name: flagsmith-secrets
+    literals:
+      - DJANGO_SECRET_KEY=change-me-in-production
+
+commonLabels:
+  app: flagsmith
+  managed-by: kustomize

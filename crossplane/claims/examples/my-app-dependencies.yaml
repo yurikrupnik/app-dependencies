@@ -1,0 +1,41 @@
+apiVersion: database.krupnik.dev/v1alpha1
+kind: PostgreSQLDatabase
+metadata:
+  name: my-app-db
+  namespace: apps
+spec:
+  size: medium
+  storageSize: 20Gi
+  databaseName: myapp
+  backup: true
+  compositionSelector:
+    matchLabels:
+      provider: cnpg
+
+---
+apiVersion: cache.krupnik.dev/v1alpha1
+kind: RedisCache
+metadata:
+  name: my-app-cache
+  namespace: apps
+spec:
+  size: small
+  persistence: false
+  compositionSelector:
+    matchLabels:
+      provider: redis
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-app-config
+  namespace: apps
+data:
+  DATABASE_HOST: my-app-db-rw.dbs.svc.cluster.local
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: myapp
+  REDIS_HOST: my-app-cache.dbs.svc.cluster.local
+  REDIS_PORT: "6379"
+  FEATURE_FLAGS_ENABLED: "true"
+  FEATURE_FLAGS_URL: "http://flagsmith.apps.svc.cluster.local:8000"

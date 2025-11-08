@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: chaos-mesh
+
+resources:
+  - namespace.yaml
+  - experiments/pod-failure.yaml
+  - experiments/network-latency.yaml
+  - experiments/cpu-stress.yaml
+
+helmCharts:
+  - name: chaos-mesh
+    repo: https://charts.chaos-mesh.org
+    version: 2.7.0
+    releaseName: chaos-mesh
+    namespace: chaos-mesh
+    valuesInline:
+      dashboard:
+        enabled: true
+        serviceType: ClusterIP
+        ingress:
+          enabled: false
+
+      controllerManager:
+        replicaCount: 1
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+
+      chaosDaemon:
+        runtime: containerd
+        socketPath: /run/containerd/containerd.sock
+
+commonLabels:
+  app.kubernetes.io/name: chaos-mesh
+  managed-by: kustomize
